@@ -1,0 +1,300 @@
+[ Operational Sources ]      [ Staging & ETL ]             [ Presentation Area (The Kimball Bus) ]
+  - Admissions DB       --->   Extract, Clean,     --->   +-------------------------------------------+
+  - Academic/LMS DB     --->   Assign Surrogate    --->   | Conformed Dimensions (Shared "Bus")       |
+  - Finance/ERP DB      --->   Keys (No 3NF EDW)   --->   |  [Dim_Student]  [Dim_Dept]  [Dim_Date]    |
+                                                          +--------+------------------------+---------+
+                                                                   |                        |
+                                                          [Academic Data Mart]     [Finance Data Mart]
+                                                          (Fact_Enrollments)       (Fact_Payments)
+Kimball 
+
++-----------------------+       +---------------------------+
+|  OPERATIONAL SOURCES  |       |       STAGING & ETL       |
+|     (Siloed OLTP)     |       |     (No 3NF EDW Layer)    |
++-----------------------+       +---------------------------+
+|                       |       |                           |
+| - Src_Admissions      |------>| 1. Extract from 3 sources |
+|   (App_ID, Dept_Code) |       | 2. Standardize dates &    |
+|                       |       |    department names       |
+| - Src_Grades          |------>| 3. Map App_ID, Roll_No,   |
+|   (Roll_No, Score)    |       |    Student_Ref -> 1 ID    |
+|                       |       | 4. Assign Surrogate Keys  |
+| - Src_Payments        |------>|    (_SK) & Load directly  |
+|   (Student_Ref, Amt)  |       |    to Star Schemas        |
++-----------------------+       +-------------+-------------+
+                                              |
+                                              v
++=============================================================================+
+|                     PRESENTATION AREA (THE KIMBALL BUS)                     |
++=============================================================================+
+|                                                                             |
+|  +-----------------------------------------------------------------------+  |
+|  |                  CONFORMED DIMENSIONS (SHARED "BUS")                  |  |
+|  |                                                                       |  |
+|  |  +-------------------+  +--------------------+  +------------------+  |  |
+|  |  |   Dim_Student     |  |   Dim_Department   |  |     Dim_Date     |  |  |
+|  |  +-------------------+  +--------------------+  +------------------+  |  |
+|  |  | PK: Student_SK    |  | PK: Dept_SK        |  | PK: Date_SK      |  |  |
+|  |  |     Natural_ID    |  |     Dept_Code      |  |     Full_Date    |  |  |
+|  |  |     Full_Name     |  |     Dept_Name      |  |     Semester     |  |  |
+|  |  |     Admit_Date    |  |                    |  |     Academic_Yr  |  |  |
+|  |  +---------+---------+  +---------+----------+  +--------+---------+  |  |
+|  +------------|----------------------|----------------------|------------+  |
+|               |                      |                      |               |
+|      +--------+----------------------+----------------------+--------+      |
+|      |                        (Shared Foreign Keys)                  |      |
+|      v                                                               v      |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |    ACADEMIC DATA MART (Star)      |   |    FINANCE DATA MART (Star)   |  |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |  Fact_Academic_Performance        |   |  Fact_Tuition_Payments        |  |
+|  |  -------------------------------  |   |  ---------------------------  |  |
+|  |  PK/FK: Date_SK                   |   |  PK/FK: Date_SK               |  |
+|  |  PK/FK: Student_SK                |   |  PK/FK: Student_SK            |  |
+|  |  PK/FK: Course_SK  <--+           |   |  FK:    Dept_SK               |  |
+|  |  FK:    Dept_SK       |           |   |  PK/DD: Receipt_ID            |  |
+|  |  Measure: Score       |           |   |  Measure: Amount_Paid_USD     |  |
+|  |  Measure: Grade_Pts   |           |   +---------------+---------------+  |
+|  +-----------------------|-----------+                   |                  |
+|                          |                               |                  |
+|             +------------+----------+                    |                  |
+|             | Dim_Course (Local)    |                    |                  |
+|             | PK: Course_SK         |                    |                  |
+|             |     Course_Code       |                    |                  |
+|             |     Course_Title      |                    |                  |
+|             +-----------------------+                    |                  |
+|                          |                               |                  |
++==========================|===============================|==================+
+                           |                               |
+                           v                               v
+             +-----------------------------------------------------------+
+             |               BI & DRILL-ACROSS REPORTING                 |
+             +-----------------------------------------------------------+
+             |  Combines both marts via shared Conformed Dimension       |
+             |  (Dim_Department.Dept_SK):                                |
+             |                                                           |
+             |  Dept_Name              | Avg_GPA | Total_Tuition_USD     |
+             |  -----------------------+---------+------------------     |
+             |  Computer Science       |   3.7   |      $5,000           |
+             |  Electrical Engineering |   4.0   |      $5,500           |
+             +-----------------------------------------------------------+
+
+Inmon
+
++-----------------------+       +---------------------------+
+|  OPERATIONAL SOURCES  |       |     STAGING & ETL (1)     |
+|     (Siloed OLTP)     |       |    (Sources -> 3NF EDW)   |
++-----------------------+       +---------------------------+
+|                       |       |                           |
+| - Src_Admissions      |------>| 1. Extract from 3 sources |
+|   (App_ID, Dept_Code) |       | 2. Standardize dates &    |
+|                       |       |    department names       |
+| - Src_Grades          |------>| 3. Map App_ID, Roll_No,   |
+|   (Roll_No, Score)    |       |    Student_Ref -> 1 ID    |
+|                       |       | 4. Normalize & load into  |
+| - Src_Payments        |------>|    centralized 3NF tables |
+|   (Student_Ref, Amt)  |       |    (Single Source of Truth|
++-----------------------+       +-------------+-------------+
+                                              |
+                                              v
++=============================================================================+
+|              ENTERPRISE DATA WAREHOUSE (EDW - 3NF NORMALIZED)               |
++=============================================================================+
+|                                                                             |
+|  +-----------------------+    +----------------------+    +--------------+  |
+|  |    EDW_Department     |    |     EDW_Student      |    |  EDW_Course  |  |
+|  +-----------------------+    +----------------------+    +--------------+  |
+|  | PK: Dept_ID           |<---| PK: Student_ID       |    | PK: Course_ID|  |
+|  |     Dept_Code         |    |     Full_Name        |    |     Code     |  |
+|  |     Dept_Name         |<---| FK: Dept_ID          |    |     Title    |  |
+|  +-----------------------+  | |     Admit_Date       |    | FK: Dept_ID  |--+
+|                             | +----------+-----------+    +------+-------+  |
+|                             +------------|-----------------------|----------+
+|                                          |                       |          |
+|                        +-----------------+-------+               |          |
+|                        |                         |               |          |
+|                        v                         v               v          |
+|            +-----------------------+   +---------------------------------+  |
+|            |      EDW_Payment      |   |         EDW_Enrollment          |  |
+|            +-----------------------+   +---------------------------------+  |
+|            | PK: Payment_ID        |   | PK: Enroll_ID                   |  |
+|            | FK: Student_ID        |   | FK: Student_ID                  |  |
+|            |     Amount_USD        |   | FK: Course_ID                   |  |
+|            |     Payment_Date      |   |     Semester, Score, Grade      |  |
+|            +-----------------------+   +---------------------------------+  |
+|                                                                             |
++======================================+======================================+
+                                       |
+                                       v
+                     +-----------------------------------+
+                     |          ETL LAYER (2)            |
+                     |    (EDW -> Dependent Marts)       |
+                     +-----------------------------------+
+                     | Denormalizes 3NF tables into      |
+                     | department-specific Star Schemas  |
+                     +--------+-----------------+--------+
+                              |                 |
+              +---------------+                 +---------------+
+              |                                                 |
+              v                                                 v
++=============================================================================+
+|                 DEPENDENT DATA MARTS (DIMENSIONAL / STAR)                   |
++=============================================================================+
+|                                                                             |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |    ACADEMIC DATA MART (Star)      |   |    FINANCE DATA MART (Star)   |  |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |  Fact_Academic_Performance        |   |  Fact_Tuition_Revenue         |  |
+|  |  -------------------------------  |   |  ---------------------------  |  |
+|  |  PK/FK: Semester_Key              |   |  PK/FK: Date_Key              |  |
+|  |  PK/FK: Student_Key               |   |  PK/FK: Student_Key           |  |
+|  |  PK/FK: Course_Key                |   |  FK:    Dept_Key              |  |
+|  |  FK:    Dept_Key                  |   |  Measure: Amount_Paid_USD     |  |
+|  |  Measure: Score, Grade_Pts        |   |                               |  |
+|  |                                   |   |  Local Dimensions:            |  |
+|  |  Local Dimensions:                |   |  - Dim_Student                |  |
+|  |  - Dim_Student, Dim_Course        |   |  - Dim_Department             |  |
+|  |  - Dim_Department, Dim_Time       |   |  - Dim_Date                   |  |
+|  +-----------------+-----------------+   +---------------+---------------+  |
+|                    |                                     |                  |
++====================|=====================================|==================+
+                     |                                     |
+                     v                                     v
+      +-----------------------------+       +-----------------------------+
+      |   DEAN'S BI DASHBOARD       |       |    CFO'S BI DASHBOARD       |
+      +-----------------------------+       +-----------------------------+
+      | GPA & Pass Rates by Dept    |       | Tuition Revenue by Dept     |
+      | (Consistent headcount via   |       | (Consistent headcount via   |
+      |  shared 3NF EDW source)     |       |  shared 3NF EDW source)     |
+      +-----------------------------+       +-----------------------------+
+
+Data Vault
+
+[ Operational Sources ]    [ Staging (Hash) ]         [ Raw Data Vault ]           [ Business Vault ]       [ Information Marts ]
+  - Admissions DB     --->  Add Load_Date,     --->   Hubs (Business Keys)    --->  Apply Business     --->  - Academic Mart (Star)
+  - Academic/LMS DB   --->  Record_Source, &   --->   Links (Relationships)   --->  Rules (e.g., GPA)  --->  - Finance Mart (Star)
+  - Finance/ERP DB    --->  MD5/SHA Hash Keys  --->   Satellites (History)    --->  PIT / Bridge Tbls  --->  (Often Virtual Views)
+
+
++-----------------------+       +----------------------------------+
+|  OPERATIONAL SOURCES  |       |        STAGING & HASHING         |
+|     (Siloed OLTP)     |       |     (Raw Load - No Biz Rules)    |
++-----------------------+       +----------------------------------+
+|                       |       |                                  |
+| - Src_Admissions      |------>| 1. Extract 100% raw data as-is   |
+|   (App_ID, Dept_Code) |       | 2. Generate deterministic Hash   |
+|                       |       |    Keys: MD5(Business_Key) -> HK |
+| - Src_Grades          |------>| 3. Stamp Load_Date &             |
+|   (Roll_No, Score)    |       |    Record_Source on every row    |
+|                       |       | 4. Load Hubs, Links & Satellites |
+| - Src_Payments        |------>|    SIMULTANEOUSLY in parallel    |
+|   (Student_Ref, Amt)  |       |                                  |
++-----------------------+       +----------------+-----------------+
+                                                 |
+                       +-------------------------+-------------------------+
+                       | (Parallel Load via Deterministic Hash Keys)       |
+                       v                         v                         v
++=============================================================================+
+|                 RAW DATA VAULT (INSERT-ONLY / 100% AUDITABLE)               |
++=============================================================================+
+|                                                                             |
+|  [ HUBS: Core Business Keys ]                                               |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  |     Hub_Student      |  |    Hub_Department    |  |    Hub_Course     |  |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  | PK: Student_HK       |  | PK: Dept_HK          |  | PK: Course_HK     |  |
+|  |     Student_BK       |  |     Dept_BK          |  |     Course_BK     |  |
+|  |     Load_Date, Src   |  |     Load_Date, Src   |  |     Load_Date, Src|  |
+|  +----------+-----------+  +----------+-----------+  +---------+---------+  |
+|             |                         |                        |            |
+|  +----------+-------------------------+------------------------+---------+  |
+|  | [ LINKS: Many-to-Many Relationships & Transactions ]                  |  |
+|  v                                    v                                  v  |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  |    Link_Payment      |  |  Link_Student_Dept   |  |  Link_Enrollment  |  |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  | PK: Link_Pay_HK      |  | PK: Link_SD_HK       |  | PK: Link_Enr_HK   |  |
+|  | FK: Student_HK       |  | FK: Student_HK       |  | FK: Student_HK    |  |
+|  |     Receipt_ID       |  | FK: Dept_HK          |  | FK: Course_HK     |  |
+|  |     Load_Date, Src   |  |     Load_Date, Src   |  |     Load_Date, Src|  |
+|  +----------+-----------+  +----------------------+  +---------+---------+  |
+|             |                                                  |            |
+|  [ SATELLITES: Descriptive Attributes & Full History ]         |            |
+|             v                                                  v            |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  | Sat_Payment_Details  |  |Sat_Student_Admissions|  |Sat_Enrollment_Grds|  |
+|  +----------------------+  +----------------------+  +-------------------+  |
+|  | PK/FK: Link_Pay_HK   |  | PK/FK: Student_HK    |  | PK/FK: Link_Enr_HK|  |
+|  | PK:    Load_Date     |  | PK:    Load_Date     |  | PK:    Load_Date  |  |
+|  |        Raw_Dept_Name |  |        Full_Name     |  |        Semester   |  |
+|  |        Amount_USD    |  |        Admit_Date    |  |        Score      |  |
+|  |        Paid_On, Src  |  |        Record_Source |  |        Record_Src |  |
+|  +----------------------+  +----------------------+  +---------+---------+  |
+|                                                                |            |
++================================================================|============+
+                                                                 |
+                                                                 v
+                     +-------------------------------------------+
+                     |       BUSINESS DATA VAULT (Optional)      |
+                     +-------------------------------------------+
+                     |  BSat_Enrollment_Calculated               |
+                     |  ---------------------------------------  |
+                     |  PK/FK: Link_Enr_HK, PK: Load_Date        |
+                     |  Applies business rules without altering  |
+                     |  Raw Vault: Score -> Grade & Grade_Points |
+                     +---------------------+---------------------+
+                                           |
+                       +-------------------+-------------------+
+                       | (Often implemented as Virtual Views)  |
+                       v                                       v
++=============================================================================+
+|                   INFORMATION MARTS (DIMENSIONAL / STAR)                    |
++=============================================================================+
+|                                                                             |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |    ACADEMIC DATA MART (Star)      |   |    FINANCE DATA MART (Star)   |  |
+|  +-----------------------------------+   +-------------------------------+  |
+|  |  Fact_Academic_Performance        |   |  Fact_Tuition_Payments        |  |
+|  |  -------------------------------  |   |  ---------------------------  |  |
+|  |  PK/FK: Date_SK                   |   |  PK/FK: Date_SK               |  |
+|  |  PK/FK: Student_HK                |   |  PK/FK: Student_HK            |  |
+|  |  PK/FK: Course_HK                 |   |  FK:    Dept_HK               |  |
+|  |  FK:    Dept_HK                   |   |  PK/DD: Receipt_ID            |  |
+|  |  Measure: Score, Grade_Pts        |   |  Measure: Amount_Paid_USD     |  |
+|  |                                   |   |                               |  |
+|  |  Joined to Dimension Views:       |   |  Joined to Dimension Views:   |  |
+|  |  - Dim_Student, Dim_Course        |   |  - Dim_Student                |  |
+|  |  - Dim_Department, Dim_Date       |   |  - Dim_Department, Dim_Date   |  |
+|  +-----------------+-----------------+   +---------------+---------------+  |
+|                    |                                     |                  |
++====================|=====================================|==================+
+                     |                                     |
+                     v                                     v
+      +-----------------------------+       +-----------------------------+
+      |   DEAN'S BI DASHBOARD       |       |    CFO'S BI DASHBOARD       |
+      +-----------------------------+       +-----------------------------+
+      | GPA & Pass Rates by Dept    |       | Tuition Revenue by Dept     |
+      | (Full lineage back to raw   |       | (Full lineage back to raw   |
+      |  source via Raw Data Vault) |       |  source via Raw Data Vault) |
+      +-----------------------------+       +-----------------------------+
+
+
+Data Lake
+
+
+s3://university-data-lake/raw/
+├── admissions/
+│   └── 2025/09/admissions_export.csv          # Structured: A-101, Ali Khan, CS, 01/09/2025
+├── finance/
+│   └── 2025/08/payments_batch.parquet         # Structured: R-901, A-101, 5000, 2025-08-25
+├── lms_clickstream/
+│   └── 2025/10/events_1015.json               # Semi-structured: {"student":"A-101","video":"CS101_L1","watch_sec":1420}
+├── lecture_recordings/
+│   └── CS101_lecture_01.mp4                   # Unstructured: Video files for AI transcription
+└── student_documents/
+    └── A-101_transcript_scan.pdf              # Unstructured: Scanned admission docs
+
+
+
+
+
